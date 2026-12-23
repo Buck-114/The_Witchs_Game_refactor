@@ -41,6 +41,12 @@ class FateGame:
         self.size = self.active = rules.PAIRS
         self.opened = {}
         self.effect_log = []
+        self.listener = None
+
+    #只通知公开事件，未绑定界面时不等待
+    def notify(self, event, *data):
+        if self.listener is not None:
+            self.listener(event, *data)
 
     #每个席位可指定角色名称或自定义玩家类
     @classmethod
@@ -71,7 +77,8 @@ class FateGame:
         if not self.finished():
             raise RuntimeError("对局尚未结束")
         highest = max(player.hp for player in self.players)
-        return tuple(player.seat for player in self.players if player.hp == highest and highest > 0)
+        return tuple(player.seat for player in self.players
+                     if player.hp == highest and highest > 0)
 
     #排除已移除及本次行动已翻开的位置
     def available(self):
@@ -121,6 +128,7 @@ class FateGame:
                 self.witch.peek(player, position)
             elif skill == "洗牌":
                 self.witch.shuffle(self.players)
+            self.notify("技能生效", skill)
 
     #====================回合流程====================
 
@@ -134,6 +142,7 @@ class FateGame:
         if self.chain >= rules.CHAIN_START:
             for seat in self.living(self.current):
                 self.players[seat].gain_dust(1)
+        self.notify("行动开始")
         self.skills(player)
 
         #公开第一张牌
@@ -155,6 +164,7 @@ class FateGame:
         witch.finish_turn(first, second, matched)
         for observer in self.players:
             observer.finish_turn(first, second, matched)
+        self.notify("收牌", matched)
         if not matched:
             self.opened.clear()
             return False
@@ -162,7 +172,9 @@ class FateGame:
         #先结算牌位，再结算卡牌特效
         self.active -= 1
         slot, upright = player.place(first_value, self.view())
-        if player.slot_effect(slot, upright, self.view(), bool(witch.uncertain())):
+        reveal = player.slot_effect(slot, upright, self.view(), bool(witch.uncertain()))
+        self.notify("放置", slot, upright)
+        if reveal:
             position, value = witch.reveal_random()
             for observer in self.players:
                 observer.observe(position, value)
@@ -176,24 +188,32 @@ class FateGame:
             count = sum(rules.home(card) == index for index, card in enumerate(player.slots))
             targets = [self.players[seat] for seat in opponents]
             extra_damage = combos.resolve(player, targets)
-            player.attack(targets, rules.JUDGMENT+count+extra_damage)
+            damage = rules.JUDGMENT+count+extra_damage
+            self.notify("裁判", count, damage+player.bonus)
+            player.attack(targets, damage)
             sacrifice_limit = min(3-count, player.hp-1)
 
         #裁判后重新选择存活目标，基础攻击与献祭共用目标
         opponents = self.living(self.current)
         if player.hp > 0 and opponents:
+            self.notify("准备攻击", sacrifice_limit)
             seat = player.choose("目标", opponents, self.view())
             target = self.players[seat]
             amount = 0
             if sacrifice_limit:
                 amount = player.choose("献祭", range(sacrifice_limit+1), self.view())
                 player.pay_hp(amount)
+            damage = rules.ATTACK+player.bonus+amount*rules.SACRIFICE_DAMAGE
+            self.notify("锁定", seat, damage, amount)
+            before = target.status()
             player.attack([target], rules.ATTACK)
             target.damage(amount*rules.SACRIFICE_DAMAGE)
+            self.notify("命中", seat, damage, before)
 
         #存活者结算裁判补偿，清空翻牌后才允许判定终局
         if judgment and player.hp > 0:
             player.finish_judgment()
+            self.notify("清空牌阵")
         self.opened.clear()
         return True
 

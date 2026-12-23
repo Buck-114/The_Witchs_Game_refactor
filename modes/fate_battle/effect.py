@@ -82,6 +82,7 @@ def execute(game, player, value, upright):
     opponents = [game.players[seat] for seat in seats]
     target = None
     if seats and any(name in ("单攻", "破盾", "削尘") for name, amount in steps):
+        game.notify("特效目标", value, upright)
         seat = player.choose("目标", seats, game.view())
         target = game.players[seat]
 
@@ -130,3 +131,4 @@ def resolve(game, player, value, upright):
     #正位效果不会降低自身生命，因此已抽取的逆位仍可支付
     for card, direction in effects:
         execute(game, player, card, direction)
+        game.notify("塔罗", *game.effect_log[-1][2:])
